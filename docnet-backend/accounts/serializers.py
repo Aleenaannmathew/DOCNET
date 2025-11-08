@@ -11,10 +11,10 @@ import cloudinary
 import cloudinary.uploader
 from rest_framework import serializers
 from django.contrib.auth.password_validation import validate_password
-from .models import User ,PatientProfile,MedicalRecord,Notification,DoctorReview,DoctorReport
+from .models import User ,PatientProfile,MedicalRecord,Notification,DoctorReview,DoctorReport,PatientWallet, PatientWalletHistory
 from doctor.models import DoctorProfile, Wallet, WalletHistory
 from rest_framework import serializers
-from .models import Payment, Appointment,EmergencyPayment
+from .models import Payment, Appointment,EmergencyPayment, PatientWallet
 from django.db import transaction
 from django.conf import settings
 from decimal import Decimal
@@ -1287,3 +1287,14 @@ class DoctorReportSerializer(serializers.ModelSerializer):
     class Meta:
         model = DoctorReport
         fields = ['id', 'patient', 'doctor', 'reason', 'created_at']        
+
+class PatientWalletSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PatientWallet
+        fields = ['id', 'balance']
+
+class PatientWalletTransactionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PatientWalletHistory
+        fields = ['id', 'type', 'amount', 'new_balance', 'description', 'created_at']
+        read_only_fields = ['id', 'created_at']

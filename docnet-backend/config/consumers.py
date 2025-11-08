@@ -227,9 +227,12 @@ def get_absolute_url(path):
 class ChatConsumer(AsyncWebsocketConsumer):
     
     async def connect(self):
+        
+
         query_params = parse_qs(self.scope["query_string"].decode())
         self.room_id = query_params.get("room_id", [None])[0]
         token = query_params.get("token", [None])[0]
+       
 
         if not token or not self.room_id:
             await self.close()
@@ -240,22 +243,35 @@ class ChatConsumer(AsyncWebsocketConsumer):
             user_id = access_token['user_id']
             self.scope['user'] = await database_sync_to_async(User.objects.get)(id=user_id)
             self.user = self.scope['user']
+            
         except Exception as e:
+           
             await self.close()
             return
 
         self.room_group_name = f'chat_{self.room_id}'
         self.room = await self.get_room(self.room_id)
+       
 
-        if not self.room or not await self.is_valid_user() or not await self.is_chat_allowed():
-            
+        valid_user = await self.is_valid_user()
+        chat_allowed = await self.is_chat_allowed()
+       
+
+        if not self.room or not valid_user or not chat_allowed:
             await self.close()
             return
 
-        await self.channel_layer.group_add(self.room_group_name, self.channel_name)
-        await self.accept()
+        try:
+            await self.channel_layer.group_add(self.room_group_name, self.channel_name)
+            
+        except Exception as e:
+           
+            await self.close()
+            return
 
-        
+        await self.accept()
+       
+
         messages = await self.get_chat_history()
         await self.send(text_data=json.dumps({
             'type': 'history',

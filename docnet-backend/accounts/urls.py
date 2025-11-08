@@ -2,8 +2,8 @@ from django.urls import path
 from .views import UserRegistrationView, UserLoginView, VerifyOTPView, ResendOTPView, PatientProfileView,PatientProfileUpdateView, CheckEmailView,SendPasswordResetOTPView, VerifyPasswordResetOTPView, GoogleLoginView,BookingConfirmationByPaymentView,DoctorReviewListView,SubmitDoctorReviewView
 from .views import ResetPasswordView, ChangePasswordView, UserLogoutView, DoctorListView, DoctorDetailView, DoctorSlotsView, CreatePaymentView, VerifyPaymentView, BookingHistoryView,AppointmentDetailView, ValidateVideoCallAPI,EmergencyDoctorListView,EmergencyConsultationListView
 from .views import CreateEmergencyPaymentView, VerifyEmergencyPaymentView, ValidateEmergencyVideoCallAPI,EmergencyConsultationConfirmationView, ValidateChatAccessAPI, MedicalRecordListView, MedicalRecordDetailView,UserNotificationListView,ActiveDoctorsView,EmergencyConsultationDetailView
-from .views import DownloadReceiptView,ContactMessageView,SubmitDoctorReportView,HasConsultedDoctorView,MarkNotificationAsReadView,MarkAllNotificationsReadView,DeleteNotificationView
-
+from .views import DownloadReceiptView,ContactMessageView,SubmitDoctorReportView,HasConsultedDoctorView,MarkNotificationAsReadView,MarkAllNotificationsReadView,DeleteNotificationView,CancelAppointmentView
+from .views import PatientWalletView, AddMoneyToWalletView, PatientWalletTransactionsView
 urlpatterns = [
     path('register/', UserRegistrationView.as_view(), name='register'),
     path('login/', UserLoginView.as_view(),name='login'),
@@ -48,4 +48,8 @@ urlpatterns = [
     path('contact/', ContactMessageView.as_view(), name='contact-message'),
     path('doctor-reports/<str:username>/submit/', SubmitDoctorReportView.as_view(), name='submit-doctor-report'),
     path('doctors/<str:username>/has-consulted/', HasConsultedDoctorView.as_view(), name='has-consulted-doctor'),
+    path('cancel-booking/<int:appointment_id>/', CancelAppointmentView.as_view(), name='cancel-booking'),
+    path('patient-wallet/', PatientWalletView.as_view(), name='patient-wallet'),
+    path('patient-wallet-transactions/', PatientWalletTransactionsView.as_view(), name='patient-wallet-transactions'),
+    path('patient-wallet/add-money/', AddMoneyToWalletView.as_view(), name='add-money-to-wallet'),
 ]

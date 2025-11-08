@@ -345,71 +345,50 @@ class AdminAppointmentListView(APIView):
             "count": paginator.count,
             "results": list(page),
         })
-    
 class AdminDashboardView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsAdminUser]
 
     def get(self, request):
-        if not request.user.is_authenticated or request.user.role != 'admin':
-            return Response({'detail': 'Not authorized'}, status=403)
-
         total_doctors = DoctorProfile.objects.count()
         total_patients = User.objects.filter(role='patient').count()
         total_appointments = Appointment.objects.count()
 
-        total_normal_revenue = Payment.objects.filter(payment_status='success').aggregate(
-            Sum('amount')
-        )['amount__sum'] or Decimal('0')
-        total_emergency_revenue = EmergencyPayment.objects.filter(payment_status='success').aggregate(
-            Sum('amount')
-        )['amount__sum'] or Decimal('0')
-
+        total_normal_revenue = Payment.objects.filter(payment_status='success').aggregate(total=Sum('amount'))['total'] or Decimal('0')
+        total_emergency_revenue = EmergencyPayment.objects.filter(payment_status='success').aggregate(total=Sum('amount'))['total'] or Decimal('0')
         total_revenue = total_normal_revenue + total_emergency_revenue
-        admin_commission_rate = Decimal('0.10')
-        admin_profit = total_revenue * admin_commission_rate
 
-        
+        # ✅ Fixed line
+        admin_profit = (total_normal_revenue * Decimal('0.10')) + (total_emergency_revenue * Decimal('0.15'))
+
         months_list = ['January', 'February', 'March', 'April', 'May', 'June',
                        'July', 'August', 'September', 'October', 'November', 'December']
-        monthly_revenue = OrderedDict((month, 0) for month in months_list)
+        monthly_revenue = OrderedDict((m, 0) for m in months_list)
 
-        
-        normal_payments = Payment.objects.filter(payment_status='success') \
-            .annotate(month=TruncMonth('timestamp')) \
-            .values('month') \
-            .annotate(total=Sum('amount'))
+        for payments in [
+            Payment.objects.filter(payment_status='success').annotate(month=TruncMonth('timestamp')).values('month').annotate(total=Sum('amount')),
+            EmergencyPayment.objects.filter(payment_status='success').annotate(month=TruncMonth('timestamp')).values('month').annotate(total=Sum('amount'))
+        ]:
+            for p in payments:
+                if p['month']:
+                    monthly_revenue[p['month'].strftime('%B')] += float(p['total'])
 
-     
-        emergency_payments = EmergencyPayment.objects.filter(payment_status='success') \
-            .annotate(month=TruncMonth('timestamp')) \
-            .values('month') \
-            .annotate(total=Sum('amount'))
+        formatted_monthly_revenue = [{'month': m, 'revenue': r} for m, r in monthly_revenue.items()]
 
-       
-        for payment in normal_payments:
-            if payment['month']:
-                month_name = payment['month'].strftime('%B')
-                monthly_revenue[month_name] += float(payment['total'])
+        appointments_per_month = Appointment.objects.annotate(month=TruncMonth('created_at')).values('month').annotate(count=Count('id')).order_by('month')
+        appointment_analytics = [{'month': i['month'].strftime('%B'), 'appointments': i['count']} for i in appointments_per_month if i['month']]
 
-        
-        for payment in emergency_payments:
-            if payment['month']:
-                month_name = payment['month'].strftime('%B')
-                monthly_revenue[month_name] += float(payment['total'])
+        today = timezone.now().date()
+        last_7_days = [today - timedelta(days=i) for i in range(6, -1, -1)]
+        daily_profit = []
 
-       
-        formatted_monthly_revenue = [{'month': month, 'revenue': revenue} for month, revenue in monthly_revenue.items()]
+        for d in last_7_days:
+            n_amt = Payment.objects.filter(payment_status='success', timestamp__date=d).aggregate(total=Sum('amount'))['total'] or Decimal('0')
+            e_amt = EmergencyPayment.objects.filter(payment_status='success', timestamp__date=d).aggregate(total=Sum('amount'))['total'] or Decimal('0')
 
-        
-        appointments_per_month = Appointment.objects.annotate(month=TruncMonth('created_at')) \
-            .values('month') \
-            .annotate(count=Count('id')) \
-            .order_by('month')
+            # ✅ Fixed line
+            total_daily_profit = (n_amt * Decimal('0.10')) + (e_amt * Decimal('0.15'))
+            daily_profit.append({'date': d.strftime('%b %d'), 'profit': float(total_daily_profit)})
 
-        appointment_analytics = [
-            {'month': item['month'].strftime('%B'), 'appointments': item['count']}
-            for item in appointments_per_month if item['month']
-        ]
 
         data = {
             'total_doctors': total_doctors,
@@ -431,10 +410,7 @@ class AdminDashboardView(APIView):
                 {'title': 'Payment Received', 'description': 'Payment from patient Jane Doe', 'time': '1 day ago', 'status': 'success'},
             ]
         }
-
         return Response(data)
-
-    
 
 class AdminPaymentHistoryAPIView(APIView):
     permission_classes = [IsAdminUser]
