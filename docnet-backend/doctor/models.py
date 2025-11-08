@@ -109,6 +109,7 @@ class WalletHistory(models.Model):
     updated_date = models.DateTimeField(auto_now_add=True)
     type = models.CharField(max_length=8, choices=TRANSACTION_TYPES)
     amount = models.DecimalField(max_digits=10, decimal_places=2)
+    description = models.TextField(blank=True, null=True)
     new_balance = models.DecimalField(max_digits=10, decimal_places=2)
 
     def __str__(self):

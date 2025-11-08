@@ -15,13 +15,15 @@ from channels.layers import get_channel_layer
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.auth.decorators import login_required
 from django.utils import timezone 
+from decimal import Decimal
+from doctor.models import Wallet,WalletHistory,DoctorSlot
 from rest_framework.response import Response
 from datetime import timedelta, datetime
 from django.utils.timezone import localtime
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
 from core.models import SiteSetting
-from .models import OTPVerification, PatientProfile, Appointment, Payment,EmergencyPayment, ChatRoom, Message,MedicalRecord, Notification,DoctorReview,DoctorReport
+from .models import OTPVerification,PatientProfile, Appointment, Payment,EmergencyPayment, ChatRoom, Message,MedicalRecord, Notification,DoctorReview,DoctorReport,PatientWallet,PatientWalletHistory
 from doctor.models import DoctorProfile
 from doctor.serializers import DoctorProfileSerializer
 from rest_framework import generics, filters, permissions
@@ -47,7 +49,8 @@ from .serializers import (
     EmergencyConsultationConfirmationSerializer,
     MedicalRecordSerializer,
     NotificationSerializer,DoctorReviewSerializer,
-    ContactMessageSerializer,DoctorReportSerializer
+    ContactMessageSerializer,DoctorReportSerializer,
+    PatientWalletSerializer, PatientWalletTransactionSerializer
 )
 from core.utils import (
     OTPManager, 
@@ -1365,3 +1368,245 @@ class SubmitDoctorReportView(APIView):
 
         serializer = DoctorReportSerializer(report)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+class CancelAppointmentView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, appointment_id):
+        try:
+          
+            appointment = get_object_or_404(
+                Appointment,
+                id=appointment_id,
+                payment__patient=request.user
+            )
+        except Appointment.DoesNotExist:
+            return Response(
+                {"error": "Appointment not found or not owned by you"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+       
+        if appointment.status != 'scheduled':
+            return Response(
+                {"error": f"Cannot cancel an appointment with status '{appointment.status}'."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        
+        slot = appointment.payment.slot
+        consultation_datetime = datetime.combine(slot.date, slot.start_time)
+        now = timezone.localtime().replace(tzinfo=None)
+
+        
+        print("Consultation datetime:", consultation_datetime)
+        print("Now:", now)
+        print("Difference (hours):", (consultation_datetime - now).total_seconds() / 3600)
+
+       
+        if (consultation_datetime - now) <= timedelta(hours=10):
+            return Response(
+                {"error": "You cannot cancel the appointment within 10 hours of the consultation time."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        payment = appointment.payment
+        slot = payment.slot
+
+        with transaction.atomic():
+           
+            appointment.status = 'cancelled'
+            appointment.save()
+
+          
+            slot.is_booked = False
+            slot.save()
+
+          
+            payment.payment_status = 'refunded'
+            payment.save()
+
+            refund_amount = payment.amount or Decimal('0.00')
+            doctor_wallet = Wallet.objects.get(doctor=slot.doctor)
+
+           
+            patient_wallet, _ = PatientWallet.objects.get_or_create(
+                user=request.user,
+                defaults={'balance': Decimal('0.00')}
+            )
+
+          
+            patient_wallet.balance += refund_amount
+            patient_wallet.save()
+
+          
+            doctor_share = refund_amount * Decimal('0.90')
+            if doctor_wallet.balance < doctor_share:
+                doctor_wallet.balance = Decimal('0.00')
+            else:
+                doctor_wallet.balance -= doctor_share
+            doctor_wallet.save()
+
+            
+            WalletHistory.objects.create(
+                wallet=doctor_wallet,
+                type='debit',
+                amount=doctor_share,
+                new_balance=doctor_wallet.balance,
+                description=f'Refund deduction for cancelled appointment #{appointment.id}'
+            )
+
+           
+            PatientWalletHistory.objects.create(
+                wallet=patient_wallet,
+                type='credit',
+                amount=refund_amount,
+                new_balance=patient_wallet.balance,
+                description=f'Refund for cancelled appointment with Dr. {slot.doctor.user.username}'
+            )
+
+            
+            refund_summary = {
+                "refunded_to_patient": float(refund_amount),
+                "deducted_from_doctor": float(doctor_share)
+            }
+
+            serializer = BookingConfirmationSerializer(appointment)
+            return Response(
+                {
+                    "message": "Appointment cancelled and refund processed successfully.",
+                    "refund_summary": refund_summary,
+                    "appointment": serializer.data,
+                },
+                status=status.HTTP_200_OK
+            )
+        
+
+class PatientWalletView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        """Get patient wallet balance"""
+        try:
+            if request.user.role != 'patient':
+                return Response(
+                    {"error": "Access denied. Only patients can access wallet."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            wallet, created = PatientWallet.objects.get_or_create(
+                user=request.user,
+                defaults={'balance': Decimal('0.00')}
+            )
+            
+            serializer = PatientWalletSerializer(wallet)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class PatientWalletTransactionsView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        try:
+            if request.user.role != 'patient':
+                return Response(
+                    {"error": "Access denied. Only patients can access transactions."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            # Get wallet
+            wallet, _ = PatientWallet.objects.get_or_create(
+                user=request.user,
+                defaults={'balance': Decimal('0.00')}
+            )
+            
+           
+            transactions = PatientWalletHistory.objects.filter(
+                wallet=wallet
+            ).order_by('-created_at')
+            
+            serializer = PatientWalletTransactionSerializer(transactions, many=True)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class AddMoneyToWalletView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        try:
+            if request.user.role != 'patient':
+                return Response(
+                    {"error": "Access denied. Only patients can add money."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            amount = request.data.get('amount')
+            
+            if not amount:
+                return Response(
+                    {"error": "Amount is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                amount = Decimal(str(amount))
+            except:
+                return Response(
+                    {"error": "Invalid amount format"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if amount < Decimal('100'):
+                return Response(
+                    {"error": "Minimum recharge amount is ₹100"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if amount > Decimal('50000'):
+                return Response(
+                    {"error": "Maximum recharge amount is ₹50,000"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            with transaction.atomic():
+                wallet, _ = PatientWallet.objects.get_or_create(
+                    user=request.user,
+                    defaults={'balance': Decimal('0.00')}
+                )
+                
+                # Update balance
+                wallet.balance += amount
+                wallet.save()
+                
+                # Create transaction record
+                PatientWalletHistory.objects.create(
+                    wallet=wallet,
+                    type='credit',
+                    amount=amount,
+                    new_balance=wallet.balance,
+                    description=f'Wallet Recharge'
+                )
+                
+                return Response({
+                    "success": True,
+                    "message": f"₹{amount} added successfully",
+                    "new_balance": float(wallet.balance)
+                }, status=status.HTTP_200_OK)
+                
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )        

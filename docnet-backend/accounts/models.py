@@ -269,4 +269,29 @@ class DoctorReport(models.Model):
 
     def __str__(self):
         return f"Report by {self.patient.username} on Dr. {self.doctor.user.username}"
-  
+
+
+class PatientWallet(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='patient_wallet')
+    balance = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+
+
+class PatientWalletHistory(models.Model):
+    TRANSACTION_TYPES = [
+        ('credit', 'Credit'),
+        ('debit', 'Debit'),
+    ]
+    
+    wallet = models.ForeignKey(PatientWallet, on_delete=models.CASCADE, related_name='transactions')
+    type = models.CharField(max_length=10, choices=TRANSACTION_TYPES)
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    new_balance = models.DecimalField(max_digits=10, decimal_places=2)
+    description = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name_plural = 'Patient Wallet Histories'
+    
+    def __str__(self):
+        return f"{self.wallet.user.username} - {self.type} - ₹{self.amount}"
